@@ -4842,23 +4842,157 @@ function activationPromptButton(phase, apri) {
   return contenitore;
 }
 
-/* DOVE SI ACCOGLIE UN CAMBIAMENTO. Fino a ieri: da nessuna parte — l'accettazione era un atto che
-   scriveva un agente, e chi ha l'autorita' di firmare non ha un terminale. Qui il pulsante scrive
-   l'ATTO firmato `utente` (una mano che quei byte non li ha scritti): report, puntatore e stato nel
-   registro, sotto il lock. Il cancello decide se si puo': se la base non e' pronta, non firma e dice
-   perche' — e l'atto dichiara cosa ha letto e cosa NON ha rieseguito. */
+function acceptanceBlockerDialog(phase, quadro, ricontrolla) {
+  const motivi = Array.isArray(quadro?.motivi) ? quadro.motivi : [];
+  const rimedi = Array.isArray(quadro?.rimedi) ? quadro.rimedi : [];
+  const nodi = [
+    h("p", {
+      text:
+        `L'accettazione di ${phase} è bloccata dal preflight. ` +
+        "Non è stata scritta nessuna firma e il registro non è stato modificato.",
+    }),
+  ];
+  if (motivi.length) {
+    nodi.push(h("p", { text: "Cosa impedisce la firma:" }));
+    nodi.push(h("ul", {}, motivi.map((motivo) => h("li", { text: String(motivo) }))));
+  }
+  if (rimedi.length) {
+    nodi.push(h("p", { text: "Come sbloccarla:" }));
+    rimedi.forEach((rimedio) => {
+      const dettagli = h("div", { class: "accept-remedy" }, [
+        h("b", { text: rimedio.label || "Rimedio richiesto" }),
+        rimedio.detail ? h("p", { text: String(rimedio.detail) }) : null,
+      ]);
+      if ((rimedio.fields || []).length) {
+        dettagli.append(
+          h("ul", {}, rimedio.fields.map((campo) => h("li", { text: String(campo) })))
+        );
+      }
+      if (rimedio.report) {
+        dettagli.append(
+          h("a", {
+            href: `/file?path=${encodeURIComponent(rimedio.report)}`,
+            target: "_blank",
+            rel: "noopener",
+            text: "Apri il file da correggere",
+          })
+        );
+      }
+      if (rimedio.command) {
+        const copia = h("button", {
+          type: "button",
+          class: "actbtn release",
+          text: "Copia il comando",
+        });
+        copia.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(rimedio.command);
+            copia.textContent = "Comando copiato";
+          } catch (error) {
+            copia.textContent = `Copia manuale: ${rimedio.command}`;
+          }
+        });
+        dettagli.append(h("pre", { class: "ops-review__proof", text: rimedio.command }), copia);
+      }
+      nodi.push(dettagli);
+    });
+  }
+  if (!motivi.length && !rimedi.length) {
+    nodi.push(h("p", { text: "Il preflight non ha restituito una diagnosi. Ricontrolla la base." }));
+  }
+  const ricontrollaButton = h("button", {
+    type: "button",
+    class: "actbtn",
+    text: "Ricontrolla",
+  });
+  ricontrollaButton.addEventListener("click", async () => {
+    ricontrollaButton.disabled = true;
+    await ricontrolla();
+    $("#spiega-dialog")?.close();
+  });
+  nodi.push(ricontrollaButton);
+  spiega(`Accettazione bloccata · ${phase}`, nodi);
+}
+
+/* DOVE SI ACCOGLIE UN CAMBIAMENTO. Prima di mostrare «Accetta», la pagina interroga lo stesso
+   cancello usato dal server. Se il report o la base non sono pronti, il pulsante diventa
+   «Accettazione bloccata» e apre una diagnosi con motivi, file da correggere e comandi. La firma
+   resta disponibile solo dopo un preflight PRONTA; un rifiuto tardivo riporta comunque la diagnosi. */
 function acceptButton(phase, message, seServeRifai, etichetta) {
   const bottone = h("button", {
     type: "button",
-    class: "actbtn",
-    text: etichetta || "Accetta (firmato da te)",
-    title:
-      "scrive l'atto di accettazione firmato da te: dichiara cosa hai letto e che non hai rieseguito le prove",
+    class: "actbtn release",
+    text: "Controllo i requisiti…",
+    disabled: true,
+    title: "verifico la base prima di offrire la firma",
   });
+  const aiuto = h("button", {
+    type: "button",
+    class: "actbtn release",
+    text: "Come sbloccare",
+    hidden: true,
+  });
+  let ultimoQuadro = null;
+
+  const renderPreflight = (quadro) => {
+    ultimoQuadro = quadro || {};
+    if (ultimoQuadro.ready) {
+      bottone.className = "actbtn";
+      bottone.textContent = etichetta || "Accetta (firmato da te)";
+      bottone.disabled = false;
+      bottone.title =
+        "scrive l'atto di accettazione firmato da te: dichiara cosa hai letto e che non hai rieseguito le prove";
+      aiuto.hidden = true;
+      return;
+    }
+    bottone.className = "actbtn release";
+    bottone.textContent = "Accettazione bloccata";
+    bottone.disabled = true;
+    const primo = (ultimoQuadro.motivi || [])[0];
+    bottone.title = primo || "la base non è pronta per la firma";
+    aiuto.hidden = false;
+    if ((ultimoQuadro.rimedi || []).some((rimedio) => rimedio.kind === "rerun_t") && seServeRifai) {
+      seServeRifai();
+    }
+  };
+
+  const controlla = async () => {
+    bottone.className = "actbtn release";
+    bottone.textContent = "Controllo i requisiti…";
+    bottone.disabled = true;
+    aiuto.hidden = true;
+    try {
+      const risposta = await fetch(
+        `/api/accept/preflight?phase=${encodeURIComponent(phase)}`,
+        { cache: "no-store" }
+      );
+      const quadro = await risposta.json();
+      if (!risposta.ok) throw new Error(quadro.error || `errore ${risposta.status}`);
+      renderPreflight(quadro);
+    } catch (error) {
+      renderPreflight({
+        ready: false,
+        motivi: [`controllo non disponibile: ${error.message}`],
+        rimedi: [
+          {
+            kind: "manual",
+            label: "Ricontrolla il preflight",
+            detail: "Il servizio non ha restituito una diagnosi valida.",
+          },
+        ],
+      });
+    }
+  };
+
+  aiuto.addEventListener("click", () => {
+    acceptanceBlockerDialog(phase, ultimoQuadro || {}, controlla);
+  });
+
   bottone.addEventListener("click", async () => {
+    if (bottone.disabled || !ultimoQuadro?.ready) return;
     bottone.disabled = true;
     message.className = "msg show pending";
-    message.textContent = "controllo la base, poi firmo…";
+    message.textContent = "la base è pronta: scrivo l'atto di accettazione…";
     try {
       const risposta = await fetch("/api/accept", {
         method: "POST",
@@ -4866,23 +5000,34 @@ function acceptButton(phase, message, seServeRifai, etichetta) {
         body: JSON.stringify({ phase }),
       });
       const payload = await risposta.json();
-      if (!risposta.ok) throw new Error(payload.error || `errore ${risposta.status}`);
+      if (!risposta.ok) {
+        const errore = new Error(payload.error || `errore ${risposta.status}`);
+        errore.payload = payload;
+        throw errore;
+      }
       message.className = "msg show ok";
       message.textContent = `ACCETTATA: atto ${payload.atto} (attempt ${payload.numero}), registro aggiornato. Firmato da te: l'atto dichiara che non hai rieseguito le prove.`;
       setTimeout(load, 1500);
     } catch (error) {
+      if (error.payload?.preflight) {
+        renderPreflight({ ...error.payload.preflight, ready: false });
+        acceptanceBlockerDialog(phase, error.payload.preflight, controlla);
+      } else {
+        controlla();
+      }
       message.className = "msg show err";
       message.textContent = `non accettata: ${error.message}`;
       if (/revisione giudicata|puntatore nomina/i.test(error.message)) {
         message.textContent += " — il lavoro va rifatto sui byte vivi: usa «Rifai (prompt)».";
         if (seServeRifai) seServeRifai();
       }
-      bottone.disabled = false;
     }
   });
+  controlla();
   // «Cos'è» accanto alla firma: cosa vuol dire accettare, e cosa dichiara «non rieseguito».
   return h("span", { class: "phasecell" }, [
     bottone,
+    aiuto,
     bottoneCosa("accettazione", () =>
       spiega(`Accettare ${phase}`, [
         "L'atto dichiara: <b>ho letto queste prove</b> (il report della verifica col suo verdetto, i log, le impronte) e <b>non ho rifatto le corse</b>. La misura del comportamento è della verifica: rifarla sarebbe la stessa misura due volte.",

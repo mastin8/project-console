@@ -159,10 +159,39 @@ archiviazione delle riuscite e ripristino se il file non regge piu' la validazio
 ### Review delle consegne T
 
 Una consegna `independent_verification` deve dichiarare nel report un blocco `review`. La console
-usa `console.yaml#app_url` per aprire l'applicazione esistente e `reviews/` per gli artefatti locali.
+usa `console.yaml#app_url` per aprire l'applicazione esistente e `<workspace>/reviews/` per gli
+artefatti locali. Gli allegati vanno salvati fisicamente sotto la radice del workspace; nei report
+i loro percorsi sono relativi a quella radice.
 La review contiene il percorso osservato, i passi, una prova backend oppure uno screenshot UI, un
 riepilogo leggibile dei cambiamenti e il diff tecnico. Hash e data devono corrispondere ai file vivi:
 una prova precedente a un'altra modifica viene rifiutata.
+
+Forma machine-readable per una prova backend:
+
+```yaml
+review:
+  kind: backend
+  title: "Verifica ..."
+  summary: "Cosa e' stato verificato."
+  route: "/api/..."
+  steps:
+    - "Comando o percorso realmente eseguito."
+  captured_at: "2026-11-25T10:00:00+01:00"
+  proof:
+    command: "python ... test ..."
+    result: "PASS"
+    duration: "12.4 s"
+    output_path: reviews/FASE/attempt-1/output.txt
+    output_sha256: "<64 caratteri esadecimali>"
+  diff:
+    summary:
+      - "Riepilogo leggibile."
+    paths: []
+```
+
+`proof` e' obbligatorio per `backend` e `mixed`; `files` non lo sostituisce. `diff.summary` deve
+essere una lista non vuota. Per `ui` si usa `screenshot.path`, `screenshot.sha256` e
+`screenshot.viewport`; per `mixed` servono sia `proof` sia `screenshot`.
 
 Per le schermate autenticate si usa un account review dedicato. In PoliticUX:
 

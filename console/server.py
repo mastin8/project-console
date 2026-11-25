@@ -661,6 +661,7 @@ import mandate  # noqa: E402 - il prompt di una fase: dal quaderno, o composto d
 import metrics  # noqa: E402 - le misure del metodo: primo colpo, rifacimenti, tempi
 import next_action  # noqa: E402 - la decisione unica della pagina
 import next_prompts  # noqa: E402 - una sola implementazione della regola, condivisa con STATUS.html
+import preflight  # noqa: E402 - il cancello interrogabile prima della firma
 from registers import plan  # noqa: E402 - il piano dei task approvato e la sua impronta
 import coda  # noqa: E402 - la coda delle transizioni: il registro che non sa cosa e' successo
 import accetta  # noqa: E402 - l'atto di accettazione firmato da chi lo prende in carico
@@ -2569,6 +2570,25 @@ def build_handler(state):
                     return self._json(200, esiti.estrai(documento, relativo))
                 except Exception as error:  # noqa: BLE001
                     return self._json(500, {"error": str(error)})
+            if route == "/api/accept/preflight":
+                # Il cancello si puo' interrogare PRIMA della firma. La pagina usa questa
+                # risposta per mostrare cosa manca e come sbloccarlo, invece di offrire un
+                # pulsante «Accetta» destinato a fallire.
+                target = (parse_qs(parsed.query).get("phase") or [""])[0].strip()
+                if not target:
+                    return self._json(400, {"error": "serve phase: la fase da accettare"})
+                try:
+                    quadro = preflight.leggi(state.workspace, target)
+                    return self._json(
+                        200,
+                        {
+                            "ok": True,
+                            "ready": quadro["esito"] == "PRONTA",
+                            **quadro,
+                        },
+                    )
+                except Exception as error:  # noqa: BLE001
+                    return self._json(500, {"error": str(error)})
             if route == "/api/recap":
                 # Il recap si legge a richiesta: compone l'istantanea della pagina con i
                 # finding/limiti dei report delle fasi aperte. Nessuna scrittura, nessun provider.
@@ -2736,7 +2756,20 @@ def build_handler(state):
                 try:
                     esito = accetta.per(state.workspace, fase, payload.get("nota"))
                 except ValueError as error:
-                    return self._json(409, {"error": str(error)})
+                    # Un rifiuto non e' un vicolo cieco: restituisce lo stesso preflight
+                    # strutturato che la pagina usa per indicare i campi e i comandi da correggere.
+                    try:
+                        quadro = preflight.leggi(state.workspace, fase)
+                    except Exception:  # noqa: BLE001
+                        quadro = {}
+                    return self._json(
+                        409,
+                        {
+                            "error": str(error),
+                            "code": "acceptance_blocked",
+                            "preflight": quadro,
+                        },
+                    )
                 except Exception as error:  # noqa: BLE001
                     return self._json(500, {"error": str(error)})
                 return self._json(200, {"ok": True, **esito})

@@ -170,6 +170,83 @@ def _e_registro(ws, radice, percorso):
     return False
 
 
+def _rimedi(ws, fase, motivi, violazioni_contratto, riferimento):
+    """Passi concreti per sbloccare l'accettazione, senza inventare modifiche.
+
+    Il preflight non deve dire soltanto «NON ANCORA»: chi usa la pagina deve vedere cosa
+    correggere e dove. I rimedi sono derivati dai motivi gia' misurati; non modificano file.
+    """
+    rimedi = []
+    visti = set()
+
+    def aggiungi(**rimedio):
+        chiave = (
+            str(rimedio.get("kind") or ""),
+            str(rimedio.get("label") or ""),
+            str(rimedio.get("report") or ""),
+            str(rimedio.get("command") or ""),
+        )
+        if chiave in visti:
+            return
+        visti.add(chiave)
+        rimedi.append(rimedio)
+
+    testo = " ".join(str(motivo) for motivo in motivi).lower()
+    if "sync_phases.py --apply" in testo:
+        sync_phases = Path(__file__).resolve().parent / "sync_phases.py"
+        aggiungi(
+            kind="command",
+            label="Allinea le fasi del registro",
+            detail=(
+                "Apri le fasi previste in state.yaml#tasks, poi ricontrolla questa accettazione."
+            ),
+            command=f"python3 {sync_phases} --workspace {ws.root} --apply",
+        )
+    if violazioni_contratto:
+        aggiungi(
+            kind="report",
+            label="Correggi il report che stai per accettare",
+            detail=(
+                "Il contratto della consegna non e' completo. Correggi i campi elencati, "
+                "ricalcola gli hash degli allegati e ricontrolla."
+            ),
+            report=str(riferimento or f"{ws.deliverable_prefix}{fase}.yaml"),
+            fields=list(violazioni_contratto),
+        )
+    if "richieste applicabili su questa fase" in testo:
+        coda_path = Path(__file__).resolve().parent / "coda.py"
+        aggiungi(
+            kind="command",
+            label="Applica la coda su questa fase",
+            detail="Il registro deve assorbire le transizioni pendenti prima della firma.",
+            command=f"python3 {coda_path} --workspace {ws.root} --applica",
+        )
+    if "puntatore nomina" in testo or "puntatore del report" in testo:
+        aggiungi(
+            kind="report",
+            label="Allinea il puntatore al report corrente",
+            detail="Il puntatore deve nominare l'ultimo tentativo pubblicato su disco.",
+            report=str(f"{ws.deliverable_prefix}{fase}.yaml"),
+        )
+    if "revisione giudicata e' cambiata" in testo:
+        aggiungi(
+            kind="rerun_t",
+            label="Rifai la verifica T sui byte vivi",
+            detail=(
+                "Il report misura una revisione diversa da quella attuale. La T deve "
+                "consegnare un nuovo atto prima che si possa firmare."
+            ),
+        )
+    if motivi and not rimedi:
+        aggiungi(
+            kind="report",
+            label="Apri il report e correggi il primo motivo segnalato",
+            detail="Il preflight ha trovato un blocco non riconducibile a un rimedio automatico.",
+            report=str(riferimento or f"{ws.deliverable_prefix}{fase}.yaml"),
+        )
+    return rimedi
+
+
 def leggi(ws, fase, state=None, tasks_doc=None):
     """(esito, motivi, avvisi, misure) per l'atto di accettazione di quella fase."""
     state = state if state is not None else _leggi(ws.state_path)
@@ -332,6 +409,9 @@ def leggi(ws, fase, state=None, tasks_doc=None):
         "attempt": registrata.get("attempt"),
         "motivi": motivi,
         "avvisi": avvisi,
+        "report": str(riferimento or ""),
+        "contract_errors": violazioni_contratto,
+        "rimedi": _rimedi(ws, fase, motivi, violazioni_contratto, riferimento),
         "misure": misure,
     }
 

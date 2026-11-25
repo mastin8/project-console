@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "registers"))
 
 import report_contract  # noqa: E402
 import refinements  # noqa: E402
+import mandate  # noqa: E402
 from workspace import Workspace  # noqa: E402
 
 
@@ -129,6 +130,42 @@ class ReportContractTests(unittest.TestCase):
         self.assertIn("dirty_before", testo)
         self.assertIn("LISTE YAML", testo)
         self.assertIn("clean_after", testo)
+
+    def test_t_prompt_declares_exact_review_schema_and_workspace_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tasks.yaml").write_text(
+                "units:\n"
+                "- id: DEMO01\n"
+                "  domain: demo\n"
+                "  title: Demo\n"
+                "tasks:\n"
+                "- id: DEMO01T\n"
+                "  unit_id: DEMO01\n"
+                "  kind: independent_verification\n"
+                "  title: Verifica demo\n",
+                encoding="utf-8",
+            )
+            (root / "state.yaml").write_text(
+                "schema: project-console-state/1.0\n"
+                "active_claims: []\n"
+                "tasks:\n"
+                "  DEMO01T:\n"
+                "    status: pending\n"
+                "    attempt: 0\n",
+                encoding="utf-8",
+            )
+            workspace = Workspace.load(root)
+
+            testo = mandate.componi(workspace, "DEMO01T")["text"]
+
+            self.assertIn(f"{root.resolve()}/reviews/DEMO01T/attempt-1", testo)
+            self.assertIn("review:", testo)
+            self.assertIn("proof:", testo)
+            self.assertIn("output_path: reviews/DEMO01T/attempt-1/output.txt", testo)
+            self.assertIn("output_sha256:", testo)
+            self.assertIn("diff.summary deve essere una LISTA", testo)
+            self.assertIn("una chiave generica `files` non soddisfa il contratto", testo)
 
     def test_delivered_refinement_rejects_report_without_new_contract(self):
         with tempfile.TemporaryDirectory() as tmp:

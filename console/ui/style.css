@@ -326,6 +326,14 @@ button:active:not(:disabled){transform:scale(.97)}
 .msg.err{background:var(--bad-soft);color:var(--bad);border-color:currentColor}
 .msg.pending{background:var(--surface-2);color:var(--ink-2);border-color:var(--line)}
 
+.accept-remedy{margin:var(--s3) 0;padding:var(--s3);border:1px solid var(--line);
+  border-left:3px solid var(--warn);border-radius:var(--r-sm);background:var(--surface-2)}
+.accept-remedy p{margin:var(--s15) 0;color:var(--ink-2)}
+.accept-remedy ul{margin:var(--s2) 0;padding-left:18px;color:var(--ink-2)}
+.accept-remedy a{display:inline-flex;margin-right:var(--s2);font-weight:600}
+.accept-remedy pre{margin:var(--s2) 0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.accept-remedy .actbtn{margin-top:var(--s2)}
+
 /* ------------------------------------------------------ filtro e blocchi */
 .segmented{display:inline-flex;gap:3px;padding:4px;background:var(--surface-2);
   border:1px solid var(--line);border-radius:99px;margin:0 0 var(--s4)}
