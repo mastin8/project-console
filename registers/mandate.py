@@ -114,11 +114,13 @@ def presa_in_corso(ws, fase):
 def _prossimo_tentativo(ws, fase):
     """Il numero del nuovo tentativo: dopo report e prese gia' visti."""
     numeri = []
-    cartella = ws.reports_dir / str(fase)
-    for percorso in cartella.glob("attempt-*.yaml") if cartella.is_dir() else []:
-        trovato = re.match(r"attempt-(\d+)\.yaml$", percorso.name)
-        if trovato:
-            numeri.append(int(trovato.group(1)))
+    radici = ws.report_roots() if hasattr(ws, "report_roots") else (ws.reports_dir,)
+    for radice in radici:
+        cartella = radice / str(fase)
+        for percorso in cartella.glob("attempt-*.yaml") if cartella.is_dir() else []:
+            trovato = re.match(r"attempt-(\d+)\.ya?ml$", percorso.name)
+            if trovato:
+                numeri.append(int(trovato.group(1)))
     stato = _leggi(ws.state_path)
     for voce in stato.get("active_claims") or []:
         if str(voce.get("task_id")) == str(fase):
@@ -183,7 +185,8 @@ def componi(ws, fase, state=None, tasks_doc=None):
     # Il registro puo' essere indietro e una presa puo' non portare `attempt`: misurato il
     # 2026-10-17 su ZIP02E, dove il prompt diceva `attempt-1` mentre su disco c'erano 1 e 2.
     attempt = _prossimo_tentativo(ws, fase)
-    consegna = f"{ws.deliverable_prefix}{fase}/attempt-{attempt}.yaml"
+    consegna = (ws.reports_dir / str(fase) / f"attempt-{attempt}.yaml").resolve()
+    puntatore = (ws.reports_dir / f"{fase}.yaml").resolve()
     revisione, fonte_revisione = activate.impronte(ws, state, fase)
     criteria = task.get("acceptance_criteria") or []
     if isinstance(criteria, dict):
@@ -268,8 +271,7 @@ def componi(ws, fase, state=None, tasks_doc=None):
         "COSA FARE (il registro non lo dice: va scritto qui prima di cominciare)",
         "DA COMPLETARE — in una riga: cosa deve esistere quando questa fase e' finita.",
         "",
-        f"CONSEGNA: {consegna} (verifica che NON esista) e il puntatore "
-        f"{ws.deliverable_prefix}{fase}.yaml.",
+        f"CONSEGNA: {consegna} (verifica che NON esista) e il puntatore {puntatore}.",
     ]
     if revisione:
         righe += [
@@ -429,13 +431,50 @@ def _versione_registri(ws):
 
 def consegna_gia_scritta(ws, fase, testo):
     """Il testo nomina un `attempt-N` di questa fase che esiste gia' su disco?"""
-    schema = re.compile(
-        rf"{re.escape(str(ws.deliverable_prefix))}{re.escape(str(fase))}/attempt-(\d+)\.ya?ml"
-    )
-    for trovato in schema.finditer(str(testo or "")):
-        if (ws.root / trovato.group(0)).is_file():
-            return True
+    schema = re.compile(rf"{re.escape(str(fase))}/attempt-(\d+)\.ya?ml")
+    radici = ws.report_roots() if hasattr(ws, "report_roots") else (ws.reports_dir,)
+    for riga in str(testo or "").splitlines():
+        if "CONSEGNA:" not in riga:
+            continue
+        for numero in schema.findall(riga):
+            if any(
+                (radice / str(fase) / f"attempt-{numero}.yaml").is_file()
+                for radice in radici
+            ):
+                return True
     return False
+
+
+def _canonicalizza_consegna(ws, fase, testo):
+    """Rende assoluti i percorsi standard della riga `CONSEGNA:` di un corpo.
+
+    I prompt del quaderno e gli ordini congelati possono contenere la vecchia
+    forma `reports/FASE/attempt-N.yaml`. Quando il workspace vive in `.coord/`,
+    quella forma e' ambigua rispetto alla radice del repository. Si riscrive
+    soltanto il percorso, lasciando intatto il resto del prompt.
+    """
+    righe = []
+    prefisso = str(ws.deliverable_prefix).rstrip("/")
+    for riga in str(testo or "").splitlines():
+        if riga.lstrip().startswith("CONSEGNA:"):
+            trovato = re.search(
+                rf"(?<![\w/.-])(?:\./)?{re.escape(prefisso)}/"
+                rf"{re.escape(str(fase))}/attempt-(\d+)\.ya?ml",
+                riga,
+            )
+            if trovato:
+                numero = trovato.group(1)
+                consegna = (ws.reports_dir / str(fase) / f"attempt-{numero}.yaml").resolve()
+                puntatore = (ws.reports_dir / f"{fase}.yaml").resolve()
+                riga = riga.replace(trovato.group(0), str(consegna))
+                riga, _ = re.subn(
+                    rf"(?<![\w/.-])(?:\./)?{re.escape(prefisso)}/"
+                    rf"{re.escape(str(fase))}\.ya?ml",
+                    str(puntatore),
+                    riga,
+                )
+        righe.append(riga)
+    return "\n".join(righe)
 
 
 def _blocco_testimone(ws, fase, voce, titolo="COSA HA LASCIATO CHI È VENUTO PRIMA", nomina=True):
@@ -633,12 +672,20 @@ def busta(ws, fase):
             "Questa singola richiesta crea una presa completa e atomica con il nuovo attempt.",
             "",
         ]
+    attempt = _prossimo_tentativo(ws, fase)
+    consegna = (ws.reports_dir / str(fase) / f"attempt-{attempt}.yaml").resolve()
+    puntatore = (ws.reports_dir / f"{fase}.yaml").resolve()
     return "\n".join(
         [
             "════ PRIMA ISTRUZIONE — DICHIARA CHE STAI LAVORANDO, PRIMA DI QUALUNQUE ALTRA COSA ════",
             f"Questa fase e' {fase} e la stai prendendo TU: deposita la presa adesso, sul registro.",
             "",
             *deposito,
+            "PERCORSO DI CONSEGNA — usa il percorso ASSOLUTO qui sotto, non una `reports/`",
+            "relativa alla radice del repository:",
+            f"  report:    {consegna}",
+            f"  puntatore: {puntatore}",
+            "",
             # Lo schema lo dichiara il progetto, e questa riga viaggia con OGNI prompt (la busta sta
             # davanti anche al testo del quaderno): una piattaforma che scrive nei registri di un
             # progetto non gli impone il proprio formato di report.
@@ -667,7 +714,7 @@ def busta(ws, fase):
 
 def con_busta(ws, fase, testo):
     """Busta + vincoli costituzionali + corpo. Nessun prompt può saltare la Costituzione."""
-    corpo = str(testo or "").strip()
+    corpo = _canonicalizza_consegna(ws, fase, str(testo or "").strip())
     vincoli = constitution.prompt_context(ws)
     marcatore = "════ VINCOLI DELLA COSTITUZIONE APPROVATA"
     if marcatore in corpo:

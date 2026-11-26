@@ -159,16 +159,24 @@ Lavora in /percorso/mio-progetto. Sei un agente di esecuzione: non coordinare, n
 REGISTRO: in state.yaml esiste la voce di claim CAT01A. Appendi in pending-transitions/ una presa
 NUOVA con attempt successivo prima del primo byte, e rilasciala alla fine.
 
-CONSEGNA: reports/CAT01A/attempt-1.yaml (verifica che NON esista) e il puntatore reports/CAT01A.yaml.
+CONSEGNA: /percorso/mio-progetto/.coord/reports/CAT01A/attempt-1.yaml
+(verifica che NON esista) e il puntatore /percorso/mio-progetto/.coord/reports/CAT01A.yaml.
 ```
 ````
 
 1. **il codice di riconoscimento**: il nome della voce di claim (o dell'obbligo) nel testo, che deve
    esistere nel registro. E' cosi' che la pagina sa a quale fase appartiene quel prompt;
 2. **la consegna**: la riga `CONSEGNA:` col file che il prompt deve pubblicare (sotto il prefisso
-   `deliverable_prefix`, per convenzione `reports/`);
+   `deliverable_prefix`, per convenzione `reports/`). Il prompt generato dal coordinatore mostra
+   sempre il **percorso assoluto canonico nella radice del workspace**: per esempio, con il
+   workspace in `.coord/`, la consegna e' `.coord/reports/CAT01A/attempt-1.yaml`, non
+   `reports/CAT01A/attempt-1.yaml` nella radice del repository;
 3. il **titolo scritto a mano**, che viene confrontato con la misura: se dice «fatto» e la consegna
    non esiste, la pagina te lo segnala invece di crederci.
+
+I report scritti per errore nella `reports/` del repository, quando il workspace e' annidato,
+restano visibili come compatibilita' storica e la pagina li marca `delivery_legacy`. La copia
+canonica va comunque riportata nel workspace: i nuovi prompt usano soltanto il percorso assoluto.
 
 Da qui in poi la pagina e' viva: *da lanciare* finche' nessuno prende, *in azione* quando la presa
 e' nel registro, *fatto* quando la consegna esiste, *consegna respinta* se il verdetto dice di no.

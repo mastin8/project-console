@@ -11,12 +11,31 @@ workspace vuoi, anche contemporaneamente, senza sapere niente di nessuno di essi
 from __future__ import annotations
 
 import os
+import subprocess
 from dataclasses import dataclass, fields
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
 
 CONFIG_NAME = "console.yaml"
+
+
+@lru_cache(maxsize=128)
+def _repository_root_for(path: str) -> Path | None:
+    try:
+        esito = subprocess.run(
+            ["git", "-C", path, "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    radice = (esito.stdout or "").strip()
+    if esito.returncode != 0 or not radice:
+        return None
+    return Path(radice).resolve()
 
 
 def lock_file(root) -> str:
@@ -90,6 +109,29 @@ class Workspace:
     @property
     def reports_dir(self) -> Path:
         return self.path(self.reports)
+
+    def repository_root(self) -> Path | None:
+        """La radice Git che contiene il workspace, se il workspace e' annidato."""
+        return _repository_root_for(str(self.root))
+
+    def report_roots(self) -> tuple[Path, ...]:
+        """Le cartelle in cui cercare report, dalla canonica alla compatibilita'.
+
+        La prima e' sempre `reports_dir`, relativa al workspace. Se il workspace e'
+        annidato (per esempio `.coord/`), un agente che parte dalla radice del
+        repository puo' avere scritto in `<repository>/reports/`: quella cartella
+        resta leggibile come fallback storico, ma non e' mai la destinazione
+        canonica dei nuovi mandati.
+        """
+        canonica = self.reports_dir.resolve()
+        radici = [canonica]
+        repository = self.repository_root()
+        if repository is not None and repository != self.root.resolve():
+            prefisso = Path(str(self.deliverable_prefix))
+            compatibilita = (repository / prefisso).resolve()
+            if compatibilita not in radici:
+                radici.append(compatibilita)
+        return tuple(radici)
 
     @property
     def refinements_path(self) -> Path:

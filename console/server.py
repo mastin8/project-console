@@ -58,30 +58,55 @@ def consegna_misurata(workspace, task_id):
     Ritorna `delivered`, `path`, `attempt` (il piu' alto fra i file `attempt-N.yaml`) e
     `pointer_attempt` (quello dichiarato dal puntatore). Nessuna scrittura: sola lettura.
     """
-    root = Path(workspace.root)
-    prefix = str(getattr(workspace, "deliverable_prefix", "reports/"))
-    cartella = root / prefix / str(task_id)
+    root = Path(workspace.root).resolve()
+    if hasattr(workspace, "report_roots"):
+        report_roots = tuple(workspace.report_roots())
+    else:
+        prefix = str(getattr(workspace, "deliverable_prefix", "reports/"))
+        report_roots = ((root / prefix).resolve(),)
     attempt = 0
     path = None
-    for candidate in sorted(cartella.glob("attempt-*.yaml")) if cartella.is_dir() else []:
-        trovato = re.search(r"attempt-(\d+)\.yaml$", candidate.name)
-        if trovato and int(trovato.group(1)) > attempt:
-            attempt, path = int(trovato.group(1)), candidate
-    pointer = root / f"{prefix}{task_id}.yaml"
+    path_rank = None
+    for priorita, report_root in enumerate(report_roots):
+        cartella = report_root / str(task_id)
+        for candidate in sorted(cartella.glob("attempt-*.yaml")) if cartella.is_dir() else []:
+            trovato = re.search(r"attempt-(\d+)\.ya?ml$", candidate.name)
+            if not trovato:
+                continue
+            numero = int(trovato.group(1))
+            rango = (numero, -priorita, candidate.stat().st_mtime_ns)
+            if path_rank is None or rango > path_rank:
+                attempt, path, path_rank = numero, candidate, rango
+    pointer = None
     pointer_attempt = None
-    if pointer.is_file():
+    for report_root in report_roots:
+        candidate_pointer = report_root / f"{task_id}.yaml"
+        if not candidate_pointer.is_file():
+            continue
+        pointer = candidate_pointer
         try:
-            dichiarato = _carica(pointer.read_text(encoding="utf-8")) or {}
+            dichiarato = _carica(candidate_pointer.read_text(encoding="utf-8")) or {}
             pointer_attempt = dichiarato.get("attempt")
         except yaml.YAMLError:
             pointer_attempt = None
-        if path is None:
-            path = pointer
+        break
+    if path is None:
+        path = pointer
+    if path is not None:
+        try:
+            display_path = path.relative_to(root)
+        except ValueError:
+            display_path = Path(os.path.relpath(path, root))
+        legacy_delivery = path.parent.parent != report_roots[0]
+    else:
+        display_path = None
+        legacy_delivery = False
     return {
         "delivered": path is not None,
-        "path": str(path.relative_to(root)) if path else None,
+        "path": str(display_path) if display_path else None,
         "attempt": attempt,
         "pointer_attempt": pointer_attempt,
+        "legacy_delivery": legacy_delivery,
     }
 
 
@@ -110,15 +135,22 @@ def _latest_obligation_report(workspace, prefix):
     """L'ultimo report il cui nome comincia col prefisso dell'obbligo."""
     if workspace is None:
         return None, None
-    cartella = workspace.root / workspace.deliverable_prefix
-    if not cartella.is_dir():
+    cartelle = (
+        tuple(workspace.report_roots())
+        if hasattr(workspace, "report_roots")
+        else (workspace.root / workspace.deliverable_prefix,)
+    )
+    if not any(cartella.is_dir() for cartella in cartelle):
         return None, None
     candidati = []
-    for percorso in cartella.glob(f"{prefix}*"):
-        if percorso.is_dir():
-            candidati.extend(percorso.glob("attempt-*.yaml"))
-        elif percorso.is_file() and percorso.suffix in (".yaml", ".yml"):
-            candidati.append(percorso)
+    for cartella in cartelle:
+        if not cartella.is_dir():
+            continue
+        for percorso in cartella.glob(f"{prefix}*"):
+            if percorso.is_dir():
+                candidati.extend(percorso.glob("attempt-*.yaml"))
+            elif percorso.is_file() and percorso.suffix in (".yaml", ".yml"):
+                candidati.append(percorso)
     if not candidati:
         return None, None
 
@@ -778,7 +810,13 @@ class ReviewState:
             # Non tutto passa da state.yaml: ordini, report, transizioni e posta sono file propri.
             # Senza queste impronte la pagina non si accorgeva di un ordine nuovo o di un report
             # appena pubblicato, e lasciava a schermo pulsanti costruiti sullo snapshot precedente.
-            "reports_mtime_ns": massimo(self.workspace.reports_dir, "**/*.yaml"),
+            "reports_mtime_ns": max(
+                (
+                    massimo(radice, "**/*.yaml")
+                    for radice in self.workspace.report_roots()
+                ),
+                default=0,
+            ),
             "dispatch_queue_mtime_ns": massimo(self.workspace.path("dispatch-queue")),
             "transitions_mtime_ns": massimo(self.workspace.transitions_dir),
             "inbox_mtime_ns": massimo(self.workspace.inbox_dir, "*"),
@@ -1002,6 +1040,7 @@ class ReviewState:
                         "delivered": consegna["delivered"],
                         "delivery_path": consegna["path"],
                         "delivery_attempt": consegna["attempt"] or consegna["pointer_attempt"],
+                        "delivery_legacy": consegna.get("legacy_delivery", False),
                         # Una divergenza DICHIARATA (`pointer_attempt_declared`) e' una scelta, non
                         # un ritardo: la voce accettata resta sull'attempt accettato mentre sul disco
                         # c'e' un tentativo successivo. Misurato il 2026-10-16 su A11Y03T (accettata

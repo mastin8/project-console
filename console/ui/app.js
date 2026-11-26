@@ -6051,7 +6051,9 @@ function phaseButton(phase) {
   // consegnate su disco comparivano come `pending`, cioe' «da mandare» mentre il lavoro era fatto).
   const consegnata = phase.delivered && phase.status !== "accepted";
   const etichetta = consegnata
-    ? `consegnata${phase.delivery_attempt ? ` (t${phase.delivery_attempt})` : ""}`
+    ? `consegnata${phase.delivery_attempt ? ` (t${phase.delivery_attempt})` : ""}${
+        phase.delivery_legacy ? " · percorso legacy" : ""
+      }`
     : phase.status;
   const ritardo = phase.register_behind
     ? ` Il registro dice «${phase.status}${phase.attempt ? ` t${phase.attempt}` : ""}», il file dice t${phase.delivery_attempt}: indice in ritardo, non lavoro mancante.`
@@ -6066,7 +6068,11 @@ function phaseButton(phase) {
       "data-delivered": phase.delivered ? "true" : "false",
       "aria-label": `${phase.id}, ${phase.kind || phase.title || ""}: ${etichetta}${
         phase.attempt ? `, tentativo ${phase.attempt}` : ""
-      }. ${phase.report ? "Apri il report." : "Nessun report pubblicato."}${ritardo}`,
+      }. ${phase.report ? "Apri il report." : "Nessun report pubblicato."}${
+        phase.delivery_legacy
+          ? " Il report e' fuori dal percorso canonico del workspace."
+          : ""
+      }${ritardo}`,
     },
     [
       h("span", { class: "dot", "aria-hidden": "true" }),
@@ -6074,6 +6080,9 @@ function phaseButton(phase) {
       document.createTextNode(etichetta),
       (phase.delivery_attempt || phase.attempt)
         ? h("span", { class: "when", text: `t${phase.delivery_attempt || phase.attempt}` })
+        : null,
+      phase.delivery_legacy
+        ? h("span", { class: "when", text: "percorso legacy" })
         : null,
       phase.register_behind ? h("span", { class: "when", text: "indice in ritardo" }) : null,
     ]
@@ -6910,6 +6919,9 @@ function spiegaFase(phase) {
   const stato = [
     `Stato: <b>${phase.status}</b>`,
     phase.delivered ? `consegna su disco: ${phase.delivery_path || "sì"}` : null,
+    phase.delivery_legacy
+      ? "il report e' fuori dal percorso canonico del workspace"
+      : null,
     phase.register_behind ? "il registro è in ritardo rispetto al file" : null,
   ]
     .filter(Boolean)
